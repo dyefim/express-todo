@@ -23,7 +23,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'8e72280dde8b32d5be18c4b24414ff5106a8506b38c40b87a4d7aedc6418e115'>;
+  StorageHashBase<'a6fbc0c66c30ed71a3978da89b44aa6ce35d1e5a00510638ee848a3bc3c9ed8a'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -345,8 +345,11 @@ export namespace Models {
     createdAt: FieldOutputTypes['public']['Tasks']['createdAt'];
     createdBy: FieldOutputTypes['public']['Tasks']['createdBy'];
     done: FieldOutputTypes['public']['Tasks']['done'];
+    dueAt: FieldOutputTypes['public']['Tasks']['dueAt'];
     id: FieldOutputTypes['public']['Tasks']['id'];
     isDeleted: FieldOutputTypes['public']['Tasks']['isDeleted'];
+    remindAt: FieldOutputTypes['public']['Tasks']['remindAt'];
+    remindedAt: FieldOutputTypes['public']['Tasks']['remindedAt'];
     title: FieldOutputTypes['public']['Tasks']['title'];
     taskCategories: public_TaskCategories[];
     users: public_Users | null;
@@ -637,6 +640,12 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly due_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/int4';
                   readonly codecId: 'pg/int4@1';
@@ -655,6 +664,18 @@ type ContractBase = Omit<
                     readonly kind: 'literal';
                     readonly value: DefaultLiteralValue<'pg/bool@1', false>;
                   };
+                  readonly many: false;
+                };
+                readonly remind_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reminded_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly title: {
@@ -998,6 +1019,13 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly dueAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/int4@1' };
@@ -1005,6 +1033,20 @@ type ContractBase = Omit<
               readonly isDeleted: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly remindAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
+              readonly remindedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
               };
               readonly title: {
                 readonly nullable: false;
@@ -1047,8 +1089,11 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly column: 'created_at' };
                 readonly createdBy: { readonly column: 'created_by' };
                 readonly done: { readonly column: 'done' };
+                readonly dueAt: { readonly column: 'due_at' };
                 readonly id: { readonly column: 'id' };
                 readonly isDeleted: { readonly column: 'is_deleted' };
+                readonly remindAt: { readonly column: 'remind_at' };
+                readonly remindedAt: { readonly column: 'reminded_at' };
                 readonly title: { readonly column: 'title' };
               };
             };
