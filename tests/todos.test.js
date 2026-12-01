@@ -451,3 +451,307 @@ describe("todos are soft deleted", () => {
     assert.strictEqual(todoIds.includes(todoId), false);
   });
 });
+
+const HOUR = 60 * 60 * 1000;
+const inHours = (hours) => new Date(Date.now() + hours * HOUR);
+
+describe("todos have due date and reminder", () => {
+  let userA;
+  let userB;
+
+  before(async () => {
+    userA = await createUser("UserA_todos_test_due");
+    userB = await createUser("UserB_todos_test_due");
+  });
+
+  afterEach(async () => {
+    await prismaDb.orm.public.Tasks.where((t) =>
+      t.createdBy.in([userA.id, userB.id]),
+    ).deleteAndCount();
+  });
+
+  // Past dates are rejected by the API, so seed them straight into the DB
+  const seedTodo = (user, fields) =>
+    prismaDb.orm.public.Tasks.create({
+      title: "Seeded todo",
+      createdBy: user.id,
+      ...fields,
+    });
+
+  describe("on create and update", () => {
+    test("dates are optional", async () => {
+      const userRequest = await asUser(userA);
+
+      const { body } = await userRequest
+        .post("/todos")
+        .send({ title: "No dates" })
+        .expect(201);
+
+      assert.strictEqual(body.dueAt, null);
+      assert.strictEqual(body.remindAt, null);
+    });
+
+    test("dueAt and remindAt are stored as the same instant in UTC", async () => {
+      const userRequest = await asUser(userA);
+      const dueAt = inHours(48);
+      const remindAt = inHours(24);
+
+      // Same instants as above, but written with a +02:00 offset
+      const withOffset = (date) =>
+        new Date(date.getTime() + 2 * HOUR)
+          .toISOString()
+          .replace("Z", "")
+          .replace(/\.\d{3}$/, "+02:00");
+
+      const { body } = await userRequest
+        .post("/todos")
+        .send({
+          title: "With offset",
+          dueAt: withOffset(dueAt),
+          remindAt: withOffset(remindAt),
+        })
+        .expect(201);
+
+      // Offset is dropped on purpose, so compare at second precision
+      assert.strictEqual(
+        Math.floor(new Date(body.dueAt).getTime() / 1000),
+        Math.floor(dueAt.getTime() / 1000),
+      );
+      assert.ok(body.dueAt.endsWith("Z"));
+      assert.ok(body.remindAt.endsWith("Z"));
+    });
+
+    test("rejects a value that is not an ISO 8601 date", async () => {
+      const userRequest = await asUser(userA);
+
+      for (const dueAt of ["tomorrow", "12/01/2030", 12345, ""]) {
+        await userRequest
+          .post("/todos")
+          .send({ title: "Bad date", dueAt })
+          .expect(400);
+      }
+    });
+
+    test("rejects a dueAt in the past", async () => {
+      const userRequest = await asUser(userA);
+
+      await userRequest
+        .post("/todos")
+        .send({ title: "Too late", dueAt: inHours(-1).toISOString() })
+        .expect(400);
+    });
+
+    test("rejects a remindAt after dueAt", async () => {
+      const userRequest = await asUser(userA);
+
+      await userRequest
+        .post("/todos")
+        .send({
+          title: "Wrong order",
+          dueAt: inHours(24).toISOString(),
+          remindAt: inHours(48).toISOString(),
+        })
+        .expect(400);
+    });
+
+    test("dates can be updated", async () => {
+      const userRequest = await asUser(userA);
+      const dueAt = inHours(72);
+
+      const { body } = await userRequest
+        .post("/todos")
+        .send({ title: "Update me" })
+        .expect(201);
+
+      await userRequest
+        .patch(`/todos/${body.id}`)
+        .send({ dueAt: dueAt.toISOString() })
+        .expect(200);
+
+      const getResponse = await userRequest
+        .get(`/todos/${body.id}`)
+        .expect(200);
+
+      assert.strictEqual(
+        new Date(getResponse.body.dueAt).getTime(),
+        dueAt.getTime(),
+      );
+    });
+
+    test("update rejects a remindAt after the stored dueAt", async () => {
+      const userRequest = await asUser(userA);
+
+      const { body } = await userRequest
+        .post("/todos")
+        .send({ title: "Update me", dueAt: inHours(24).toISOString() })
+        .expect(201);
+
+      await userRequest
+        .patch(`/todos/${body.id}`)
+        .send({ remindAt: inHours(48).toISOString() })
+        .expect(400);
+    });
+  });
+
+  describe("overdue", () => {
+    test("is true for an unfinished todo past its dueAt", async () => {
+      const userRequest = await asUser(userA);
+      const todo = await seedTodo(userA, { dueAt: inHours(-2) });
+
+      const { body } = await userRequest.get(`/todos/${todo.id}`).expect(200);
+
+      assert.strictEqual(body.overdue, true);
+    });
+
+    test("is false for a finished todo past its dueAt", async () => {
+      const userRequest = await asUser(userA);
+      const todo = await seedTodo(userA, { dueAt: inHours(-2), done: true });
+
+      const { body } = await userRequest.get(`/todos/${todo.id}`).expect(200);
+
+      assert.strictEqual(body.overdue, false);
+    });
+
+    test("is false before dueAt and when there is no dueAt", async () => {
+      const userRequest = await asUser(userA);
+      const upcoming = await seedTodo(userA, { dueAt: inHours(2) });
+      const undated = await seedTodo(userA, {});
+
+      for (const todo of [upcoming, undated]) {
+        const { body } = await userRequest.get(`/todos/${todo.id}`).expect(200);
+
+        assert.strictEqual(body.overdue, false);
+      }
+    });
+
+    test("can be used as a list filter", async () => {
+      const userRequest = await asUser(userA);
+
+      await seedTodo(userA, { title: "Overdue", dueAt: inHours(-2) });
+      await seedTodo(userA, { title: "Upcoming", dueAt: inHours(2) });
+      await seedTodo(userA, { title: "Undated" });
+      await seedTodo(userA, {
+        title: "Finished",
+        dueAt: inHours(-2),
+        done: true,
+      });
+
+      const { body } = await userRequest.get("/todos?overdue=true").expect(200);
+
+      assert.deepStrictEqual(
+        body.data.map((todo) => todo.title),
+        ["Overdue"],
+      );
+      assert.strictEqual(body.page.totalElements, 1);
+    });
+
+    test("can be filtered by a dueAt range", async () => {
+      const userRequest = await asUser(userA);
+
+      await seedTodo(userA, { title: "Soon", dueAt: inHours(2) });
+      await seedTodo(userA, { title: "Later", dueAt: inHours(30) });
+      await seedTodo(userA, { title: "Much later", dueAt: inHours(100) });
+
+      const query = new URLSearchParams({
+        due_after: inHours(1).toISOString(),
+        due_before: inHours(48).toISOString(),
+      });
+      const { body } = await userRequest
+        .get(`/todos?${query}&sort=title`)
+        .expect(200);
+
+      assert.deepStrictEqual(
+        body.data.map((todo) => todo.title),
+        ["Later", "Soon"],
+      );
+    });
+  });
+
+  describe("reminders", () => {
+    const fetchDue = async (user) => {
+      const userRequest = await asUser(user);
+      const { body } = await userRequest
+        .get("/todos/reminders/due")
+        .expect(200);
+
+      return body.map((todo) => todo.title);
+    };
+
+    test("returns todos whose remindAt has passed", async () => {
+      await seedTodo(userA, {
+        title: "Due reminder",
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+      });
+      await seedTodo(userA, {
+        title: "Future reminder",
+        remindAt: inHours(1),
+        dueAt: inHours(5),
+      });
+      await seedTodo(userA, { title: "No reminder" });
+
+      assert.deepStrictEqual(await fetchDue(userA), ["Due reminder"]);
+    });
+
+    test("returns each reminder only once", async () => {
+      await seedTodo(userA, { remindAt: inHours(-1), dueAt: inHours(5) });
+
+      assert.strictEqual((await fetchDue(userA)).length, 1);
+      assert.deepStrictEqual(await fetchDue(userA), []);
+    });
+
+    test("marks reminded todos with reminded_at", async () => {
+      const todo = await seedTodo(userA, {
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+      });
+
+      await fetchDue(userA);
+
+      const dbResult = await prismaDb.orm.public.Tasks.where({
+        id: todo.id,
+      }).first();
+      assert.ok(dbResult.remindedAt);
+    });
+
+    test("does not hand the same reminder to concurrent callers", async () => {
+      await seedTodo(userA, { remindAt: inHours(-1), dueAt: inHours(5) });
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () => fetchDue(userA)),
+      );
+
+      assert.strictEqual(results.flat().length, 1);
+    });
+
+    test("only returns the current user's reminders", async () => {
+      await seedTodo(userA, {
+        title: "A reminder",
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+      });
+      await seedTodo(userB, {
+        title: "B reminder",
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+      });
+
+      assert.deepStrictEqual(await fetchDue(userA), ["A reminder"]);
+      assert.deepStrictEqual(await fetchDue(userB), ["B reminder"]);
+    });
+
+    test("does not return soft deleted todos", async () => {
+      await seedTodo(userA, {
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+        isDeleted: true,
+      });
+
+      assert.deepStrictEqual(await fetchDue(userA), []);
+    });
+
+    test("requires authentication", async () => {
+      await request(app).get("/todos/reminders/due").expect(401);
+    });
+  });
+});
