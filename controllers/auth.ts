@@ -14,7 +14,7 @@ const usernameRegex = /^[a-zA-Z0-9_]{3,30}$/;
 
 const mintAccessToken = (userId: number) =>
   jwt.sign({ data: { id: userId } }, jwtSecretKey, {
-    expiresIn: "5m",
+    expiresIn: "10m",
   });
 
 export const mintRefreshToken = () => crypto.randomBytes(64).toString("hex");

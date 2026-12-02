@@ -117,6 +117,8 @@ export const createTodo: RequestHandler = async (req, res, next) => {
       const todoResult = await tx.orm.public.Tasks.create({
         title,
         done: done === true,
+        dueAt: req.body.dueAt ? new Date(req.body.dueAt) : undefined,
+        remindAt: req.body.remindAt ? new Date(req.body.remindAt) : undefined,
         createdBy: req.user?.id,
       });
 
@@ -159,17 +161,32 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
   const { id } = req.params;
   const { title, done, categories } = req.body;
 
+  const dueAt = req.body.dueAt ? new Date(req.body.dueAt) : undefined;
+  const remindAt = req.body.remindAt ? new Date(req.body.remindAt) : undefined;
+
   try {
-    const updatedTodo = await db.transaction(async (tx) => {
-      const updated = await tx.orm.public.Tasks.where({
-        id: +id,
-        createdBy: req.user?.id,
-      }).update({
+    const result = await db.transaction(async (tx) => {
+      const where = { id: +id, createdBy: req.user?.id, isDeleted: false };
+
+      const current = await tx.orm.public.Tasks.where(where).first();
+
+      if (!current) return "not_found" as const;
+
+      const effectiveDue = dueAt ?? current.dueAt;
+      const effectiveRemind = remindAt ?? current.remindAt;
+
+      if (effectiveDue && effectiveRemind && effectiveRemind > effectiveDue) {
+        return "invalid_dates" as const;
+      }
+
+      await tx.orm.public.Tasks.where(where).update({
         title: title ?? undefined,
         done: done ?? undefined,
+        dueAt,
+        remindAt,
       });
 
-      if (updated && Array.isArray(categories)) {
+      if (Array.isArray(categories)) {
         await tx.orm.public.TaskCategories.where({
           taskId: +id,
         }).deleteAndCount();
@@ -177,11 +194,16 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
         await linkCategories(tx, +id, categories);
       }
 
-      return updated;
+      return "ok" as const;
     });
 
-    if (!updatedTodo) {
+    if (result === "not_found") {
       return res.status(404).json({ message: "Todo not found" });
+    }
+    if (result === "invalid_dates") {
+      return res
+        .status(400)
+        .json({ message: "Remind date cannot be after due date" });
     }
 
     res.status(200).json({ message: "Todo updated successfully" });

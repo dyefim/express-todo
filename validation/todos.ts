@@ -23,6 +23,41 @@ export const validateCategories = body("categories")
   .custom((categories) => categories.every((c: unknown) => Number.isInteger(c)))
   .withMessage("Each category must be an integer ID");
 
+export const validateDueAt = body("dueAt")
+  .optional()
+  .isISO8601()
+  .withMessage("Due date must be a valid ISO 8601 date")
+  .bail()
+  .custom((dueAt) => {
+    // no past dates
+    if (dueAt && new Date(dueAt) < new Date()) {
+      throw new Error("Due date must be in the future");
+    }
+
+    return true;
+  });
+
+export const validateRemindAt = body(["remindAt"])
+  .optional()
+  .isISO8601()
+  .withMessage("Remind date must be a valid ISO 8601 date")
+  .bail()
+  .custom((remindAt, { req }) => {
+    const { dueAt } = req.body;
+
+    // no past dates
+    if (remindAt && new Date(remindAt) < new Date()) {
+      throw new Error("Remind date must be in the future");
+    }
+
+    // remindAt cannot be after dueAt
+    if (remindAt && dueAt && new Date(remindAt) > new Date(dueAt)) {
+      throw new Error("Remind date cannot be after due date");
+    }
+
+    return true;
+  });
+
 const ALLOWED_QUERY_PARAMS = new Set([
   "sort",
   "order",

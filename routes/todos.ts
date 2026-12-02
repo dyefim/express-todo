@@ -13,6 +13,8 @@ import validate from "../middleware/validate";
 import {
   validateCategories,
   validateDone,
+  validateDueAt,
+  validateRemindAt,
   validateTaskName,
 } from "../validation/todos";
 
@@ -38,6 +40,8 @@ router.post(
   validateTaskName({ required: true }),
   validateCategories,
   validateDone,
+  validateDueAt,
+  validateRemindAt,
   validate,
   // Route handler
   createTodo,
@@ -49,6 +53,8 @@ router.patch(
   validateTaskName(),
   validateCategories,
   validateDone,
+  validateDueAt,
+  validateRemindAt,
   validate,
   // Route handler
   updateTodo,
