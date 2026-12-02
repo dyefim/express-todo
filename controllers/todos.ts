@@ -142,8 +142,7 @@ export const createTodo: RequestHandler = async (req, res, next) => {
       .first();
 
     if (!todoWithCategories) {
-      res.status(201).json(todoWithCategories);
-      return;
+      return res.status(404).json({ message: "Todo not found" });
     }
 
     const { taskCategories, ...task } = todoWithCategories;
@@ -161,8 +160,11 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
   const { id } = req.params;
   const { title, done, categories } = req.body;
 
-  const dueAt = req.body.dueAt ? new Date(req.body.dueAt) : undefined;
-  const remindAt = req.body.remindAt ? new Date(req.body.remindAt) : undefined;
+  const parseDate = (v: unknown) =>
+    v === undefined ? undefined : v === null ? null : new Date(v as string);
+
+  const dueAt = parseDate(req.body.dueAt);
+  const remindAt = parseDate(req.body.remindAt);
 
   try {
     const result = await db.transaction(async (tx) => {
@@ -172,8 +174,10 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
 
       if (!current) return "not_found" as const;
 
-      const effectiveDue = dueAt ?? current.dueAt;
-      const effectiveRemind = remindAt ?? current.remindAt;
+      // in the transaction: `??` would treat null as "absent", so use a helper
+      const effectiveDue = dueAt === undefined ? current.dueAt : dueAt;
+      const effectiveRemind =
+        remindAt === undefined ? current.remindAt : remindAt;
 
       if (effectiveDue && effectiveRemind && effectiveRemind > effectiveDue) {
         return "invalid_dates" as const;
@@ -182,8 +186,8 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
       await tx.orm.public.Tasks.where(where).update({
         title: title ?? undefined,
         done: done ?? undefined,
-        dueAt,
-        remindAt,
+        dueAt: effectiveDue,
+        remindAt: effectiveRemind,
       });
 
       if (Array.isArray(categories)) {

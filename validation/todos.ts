@@ -24,9 +24,12 @@ export const validateCategories = body("categories")
   .withMessage("Each category must be an integer ID");
 
 export const validateDueAt = body("dueAt")
-  .optional()
-  .isISO8601()
-  .withMessage("Due date must be a valid ISO 8601 date")
+  .optional({
+    nullable: true,
+  })
+  .isISO8601({ strict: true })
+  .matches(/(Z|[+-]\d{2}:?\d{2})$/)
+  .withMessage("Date must include a timezone offset (e.g. Z or +02:00)")
   .bail()
   .custom((dueAt) => {
     // no past dates
@@ -38,9 +41,12 @@ export const validateDueAt = body("dueAt")
   });
 
 export const validateRemindAt = body(["remindAt"])
-  .optional()
-  .isISO8601()
-  .withMessage("Remind date must be a valid ISO 8601 date")
+  .optional({
+    nullable: true,
+  })
+  .isISO8601({ strict: true })
+  .matches(/(Z|[+-]\d{2}:?\d{2})$/)
+  .withMessage("Date must include a timezone offset (e.g. Z or +02:00)")
   .bail()
   .custom((remindAt, { req }) => {
     const { dueAt } = req.body;
