@@ -6,7 +6,7 @@ const errorHandler = (
   res: Response,
   _next: NextFunction,
 ) => {
-  console.error(err);
+  console.error(process.env.NODE_ENV === "test" ? err.message : err);
 
   if ("sqlState" in err && err.sqlState === "23505") {
     return res.status(409).json({ message: "Duplicate entry" });

@@ -31,8 +31,11 @@ before(async () => {
 });
 
 after(async () => {
-  await prismaDb.orm.public.RefreshTokens.where({ userId }).deleteAndCount();
-  await prismaDb.orm.public.Users.where({ id: userId }).deleteAndCount();
+  // With --test-only the root `before` is skipped, and `where({ id: undefined })` would match every row
+  if (userId !== undefined) {
+    await prismaDb.orm.public.RefreshTokens.where({ userId }).deleteAndCount();
+    await prismaDb.orm.public.Users.where({ id: userId }).deleteAndCount();
+  }
   await prismaDb.close();
 });
 

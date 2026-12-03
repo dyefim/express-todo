@@ -6,6 +6,7 @@ import {
   createTodo,
   deleteTodo,
   getTodoById,
+  getTodoReminders,
   getTodos,
   updateTodo,
 } from "../controllers/todos";
@@ -13,7 +14,11 @@ import validate from "../middleware/validate";
 import {
   validateCategories,
   validateDone,
+  validateDueAt,
+  validateRemindAt,
   validateTaskName,
+  validateTodoRemindersQuery,
+  validateTodosQuery,
 } from "../validation/todos";
 
 const router = express.Router();
@@ -28,7 +33,9 @@ router.use(limiter);
 
 router.use(verifyToken);
 
-router.get("/", validate, getTodos);
+router.get("/", validateTodosQuery, getTodos);
+
+router.get("/reminders/due", validateTodoRemindersQuery, getTodoReminders);
 
 router.get("/:id", getTodoById);
 
@@ -38,6 +45,8 @@ router.post(
   validateTaskName({ required: true }),
   validateCategories,
   validateDone,
+  validateDueAt,
+  validateRemindAt,
   validate,
   // Route handler
   createTodo,
@@ -49,6 +58,8 @@ router.patch(
   validateTaskName(),
   validateCategories,
   validateDone,
+  validateDueAt,
+  validateRemindAt,
   validate,
   // Route handler
   updateTodo,

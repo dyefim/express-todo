@@ -28,6 +28,15 @@
         in: query
         schema:
           type: integer
+      - name: overdue
+        in: query
+        schema: { type: boolean }
+      - name: due_before
+        in: query
+        schema: { type: string, format: date-time }
+      - name: due_after
+        in: query
+        schema: { type: string, format: date-time }
     responses:
       200:
         content:
@@ -72,7 +81,17 @@
               categories:
                 type: array
                 items:
-                  type: integer
+              type: integer
+              dueAt:
+                type: string
+                format: date-time
+                nullable: true
+                description: Must be in the future and include a timezone offset (e.g. Z or +02:00).
+              remindAt:
+                type: string
+                format: date-time
+                nullable: true
+                description: Must be in the future, include a timezone offset, and not be after dueAt. On PATCH, changing it resets remindedAt.
     responses:
       201:
         content:
@@ -130,6 +149,16 @@
                 type: array
                 items:
                   type: integer
+              dueAt:
+                type: string
+                format: date-time
+                nullable: true
+                description: Must be in the future and include a timezone offset (e.g. Z or +02:00).
+              remindAt:
+                type: string
+                format: date-time
+                nullable: true
+                description: Must be in the future, include a timezone offset, and not be after dueAt. On PATCH, changing it resets remindedAt.
     responses:
       200:
         content:
@@ -161,3 +190,40 @@
         description: Todo deleted successfully.
       404:
         description: Todo not found.
+
+/todos/reminders/due:
+  get:
+    summary: Get due reminders
+    description: >
+      Returns the current user's not-done, not-deleted todos whose remindAt has
+      passed and that haven't been reminded yet, ordered by remindAt. The returned
+      todos are marked as reminded (remindedAt is set to now), so each reminder
+      is delivered only once.
+    tags:
+      - todos
+    security:
+      - bearerAuth: []
+    parameters:
+      - name: size
+        in: query
+        description: Maximum number of reminders to return (1–100, default 10).
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+    responses:
+      200:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                data:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/Todo"
+      400:
+        $ref: "#/components/responses/BadRequest"
+      401:
+        $ref: "#/components/responses/Unauthorized"

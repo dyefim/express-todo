@@ -1,8 +1,13 @@
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { websearchToTsquery } from "@prisma/orm-postgres/target/full-text";
 import type { RequestHandler } from "express";
 import { db } from "../prisma/db";
 
-import { parseIntParam, parseStringParam } from "../utils/parse";
+import {
+  parseBooleanParam,
+  parseIntParam,
+  parseStringParam,
+} from "../utils/parse";
 
 const sortFields = {
   created_at: "createdAt",
@@ -32,6 +37,14 @@ const linkCategories = async (
   );
 };
 
+const withOverdue = <T extends { done: boolean | null; dueAt: Date | null }>(
+  t: T,
+  now = new Date(),
+) => ({
+  ...t,
+  overdue: !t.done && t.dueAt != null && t.dueAt < now,
+});
+
 export const getTodos: RequestHandler = async (req, res, next) => {
   try {
     const { order } = req.query;
@@ -40,6 +53,9 @@ export const getTodos: RequestHandler = async (req, res, next) => {
     const size = parseIntParam(req.query.size, 10);
     const sort = parseStringParam(req.query.sort, undefined);
     const search = parseStringParam(req.query.search, undefined);
+    const overdue = parseBooleanParam(req.query.overdue, undefined);
+    const dueBefore = parseStringParam(req.query.due_before, undefined);
+    const dueAfter = parseStringParam(req.query.due_after, undefined);
 
     const sortField =
       sort && Object.hasOwn(sortFields, sort)
@@ -49,13 +65,39 @@ export const getTodos: RequestHandler = async (req, res, next) => {
 
     const zeroBasedPage = Math.max(0, page - 1);
 
+    const now = new Date();
+
     const tasks = db.orm.public.Tasks.where({
       createdBy: req.user?.id,
       isDeleted: false,
     });
+
+    let byDue = tasks;
+    if (dueBefore) {
+      byDue = byDue.where((t) => t.dueAt.lt(new Date(dueBefore)));
+    }
+    if (dueAfter) {
+      byDue = byDue.where((t) => t.dueAt.gt(new Date(dueAfter)));
+    }
+
+    const byOverdue =
+      overdue === undefined
+        ? byDue // overdue is not specified
+        : overdue
+          ? byDue.where((t) =>
+              // overdue is true
+              and(or(t.done.eq(false), t.done.isNull()), t.dueAt.lt(now)),
+            )
+          : byDue.where((t) =>
+              // overdue is false
+              or(t.done.eq(true), t.dueAt.isNull(), t.dueAt.gte(now)),
+            );
+
     const filtered = search
-      ? tasks.where((t) => t.title.fullTextMatches(websearchToTsquery(search)))
-      : tasks;
+      ? byOverdue.where((t) =>
+          t.title.fullTextMatches(websearchToTsquery(search)),
+        )
+      : byOverdue;
 
     const [{ total }, todos] = await Promise.all([
       filtered.aggregate((t) => ({ total: t.count() })),
@@ -67,13 +109,49 @@ export const getTodos: RequestHandler = async (req, res, next) => {
     ]);
 
     return res.json({
-      data: todos,
+      data: todos.map((t) => withOverdue(t, now)),
       page: {
         size,
         totalElements: total,
         totalPages: Math.ceil(total / size),
         number: zeroBasedPage,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getTodoReminders: RequestHandler = async (req, res, next) => {
+  try {
+    const size = parseIntParam(req.query.size, 10);
+
+    const now = new Date();
+
+    const todos = await db.transaction(async (tx) => {
+      const due = await tx.orm.public.Tasks.where({
+        createdBy: req.user?.id,
+        isDeleted: false,
+        done: false,
+      })
+        .where((t) => and(t.remindedAt.eq(null), t.remindAt.lte(now)))
+        .orderBy([(t) => t.remindAt.asc(), (t) => t.id.asc()])
+        .limit(size)
+        .forUpdate({ skipLocked: true })
+        .all();
+
+      if (due.length === 0) return [];
+
+      // mark todos as reminded
+      await tx.orm.public.Tasks.where((t) =>
+        t.id.in(due.map((d) => d.id)),
+      ).updateAndCount({ remindedAt: now });
+
+      return due.map((d) => ({ ...d, remindedAt: now }));
+    });
+
+    return res.json({
+      data: todos.map((t) => withOverdue(t, now)),
     });
   } catch (error) {
     next(error);
@@ -98,7 +176,7 @@ export const getTodoById: RequestHandler = async (req, res, next) => {
 
     if (task) {
       res.json({
-        ...task,
+        ...withOverdue(task),
         categories: task.taskCategories.map((tc) => tc.category?.name),
       });
     } else {
@@ -117,6 +195,8 @@ export const createTodo: RequestHandler = async (req, res, next) => {
       const todoResult = await tx.orm.public.Tasks.create({
         title,
         done: done === true,
+        dueAt: req.body.dueAt ? new Date(req.body.dueAt) : undefined,
+        remindAt: req.body.remindAt ? new Date(req.body.remindAt) : undefined,
         createdBy: req.user?.id,
       });
 
@@ -140,14 +220,13 @@ export const createTodo: RequestHandler = async (req, res, next) => {
       .first();
 
     if (!todoWithCategories) {
-      res.status(201).json(todoWithCategories);
-      return;
+      return res.status(404).json({ message: "Todo not found" });
     }
 
     const { taskCategories, ...task } = todoWithCategories;
 
     res.status(201).json({
-      ...task,
+      ...withOverdue(task),
       categories: taskCategories.map((tc) => tc.category?.name),
     });
   } catch (error) {
@@ -159,17 +238,42 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
   const { id } = req.params;
   const { title, done, categories } = req.body;
 
+  const parseDate = (v: unknown) =>
+    v === undefined ? undefined : v === null ? null : new Date(v as string);
+
+  const dueAt = parseDate(req.body.dueAt);
+  const remindAt = parseDate(req.body.remindAt);
+
   try {
-    const updatedTodo = await db.transaction(async (tx) => {
-      const updated = await tx.orm.public.Tasks.where({
-        id: +id,
-        createdBy: req.user?.id,
-      }).update({
+    const result = await db.transaction(async (tx) => {
+      const where = { id: +id, createdBy: req.user?.id, isDeleted: false };
+
+      const current = await tx.orm.public.Tasks.where(where).first();
+
+      if (!current) return "not_found" as const;
+
+      // in the transaction: `??` would treat null as "absent", so use a helper
+      const effectiveDue = dueAt === undefined ? current.dueAt : dueAt;
+      const effectiveRemind =
+        remindAt === undefined ? current.remindAt : remindAt;
+
+      if (effectiveDue && effectiveRemind && effectiveRemind > effectiveDue) {
+        return "invalid_dates" as const;
+      }
+
+      const hasRemindAtChanged =
+        remindAt !== undefined &&
+        remindAt?.getTime() !== current.remindAt?.getTime();
+
+      await tx.orm.public.Tasks.where(where).update({
         title: title ?? undefined,
         done: done ?? undefined,
+        dueAt: effectiveDue,
+        remindAt: effectiveRemind,
+        ...(hasRemindAtChanged && { remindedAt: null }),
       });
 
-      if (updated && Array.isArray(categories)) {
+      if (Array.isArray(categories)) {
         await tx.orm.public.TaskCategories.where({
           taskId: +id,
         }).deleteAndCount();
@@ -177,11 +281,16 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
         await linkCategories(tx, +id, categories);
       }
 
-      return updated;
+      return "ok" as const;
     });
 
-    if (!updatedTodo) {
+    if (result === "not_found") {
       return res.status(404).json({ message: "Todo not found" });
+    }
+    if (result === "invalid_dates") {
+      return res
+        .status(400)
+        .json({ message: "Remind date cannot be after due date" });
     }
 
     res.status(200).json({ message: "Todo updated successfully" });
