@@ -122,6 +122,41 @@ export const getTodos: RequestHandler = async (req, res, next) => {
   }
 };
 
+export const getTodoReminders: RequestHandler = async (req, res, next) => {
+  try {
+    const size = parseIntParam(req.query.size, 10);
+
+    const now = new Date();
+
+    const todos = await db.transaction(async (tx) => {
+      const due = await tx.orm.public.Tasks.where({
+        createdBy: req.user?.id,
+        isDeleted: false,
+      })
+        .where((t) => and(t.remindedAt.eq(null), t.remindAt.lte(now)))
+        .orderBy([(t) => t.remindAt.asc(), (t) => t.id.asc()])
+        .limit(size)
+        .forUpdate({ skipLocked: true })
+        .all();
+
+      if (due.length === 0) return [];
+
+      // mark todos as reminded
+      await tx.orm.public.Tasks.where((t) =>
+        t.id.in(due.map((d) => d.id)),
+      ).updateAndCount({ remindedAt: now });
+
+      return due.map((d) => ({ ...d, remindedAt: now }));
+    });
+
+    return res.json({
+      data: todos.map((t) => withOverdue(t, now)),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const getTodoById: RequestHandler = async (req, res, next) => {
   const { id } = req.params;
 

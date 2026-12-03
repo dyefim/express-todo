@@ -6,6 +6,7 @@ import {
   createTodo,
   deleteTodo,
   getTodoById,
+  getTodoReminders,
   getTodos,
   updateTodo,
 } from "../controllers/todos";
@@ -16,6 +17,7 @@ import {
   validateDueAt,
   validateRemindAt,
   validateTaskName,
+  validateTodoRemindersQuery,
   validateTodosQuery,
 } from "../validation/todos";
 
@@ -32,6 +34,8 @@ router.use(limiter);
 router.use(verifyToken);
 
 router.get("/", validateTodosQuery, getTodos);
+
+router.get("/reminders/due", validateTodoRemindersQuery, getTodoReminders);
 
 router.get("/:id", getTodoById);
 

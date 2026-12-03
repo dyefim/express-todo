@@ -78,17 +78,27 @@ const SORT_FIELDS = new Set(["title", "created_at"]);
 const ORDER_VALUES = new Set(["asc", "desc"]);
 const BOOLEAN_VALUES = new Set(["true", "false"]);
 
-const getQueryError = (query: Record<string, unknown>) => {
-  const hasUnknownQueryParam = Object.keys(query).some(
-    (key) => !ALLOWED_QUERY_PARAMS.has(key),
-  );
-
-  if (hasUnknownQueryParam) {
-    return `Invalid query parameter. Allowed query parameters are: ${Array.from(ALLOWED_QUERY_PARAMS).join(", ")}`;
+const getUnexpectedParamsError = (
+  query: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+) => {
+  if (Object.keys(query).some((key) => !allowed.has(key))) {
+    return `Invalid query parameter. Allowed query parameters are: ${Array.from(allowed).join(", ")}`;
   }
 
   if (Object.values(query).some(Array.isArray)) {
     return "Multiple instances of the same query parameter are not allowed";
+  }
+};
+
+const getQueryError = (query: Record<string, unknown>) => {
+  const unexpectedParamsError = getUnexpectedParamsError(
+    query,
+    ALLOWED_QUERY_PARAMS,
+  );
+
+  if (unexpectedParamsError) {
+    return unexpectedParamsError;
   }
 
   const sort = parseStringParam(query.sort, undefined);
@@ -123,6 +133,29 @@ export const validateTodosQuery: RequestHandler = (req, res, next) => {
 
   if (error) {
     return res.status(400).send({ message: error });
+  }
+
+  next();
+};
+
+const ALLOWED_REMINDERS_QUERY_PARAMS = new Set(["size"]);
+
+export const validateTodoRemindersQuery: RequestHandler = (req, res, next) => {
+  const unexpectedParamsError = getUnexpectedParamsError(
+    req.query,
+    ALLOWED_REMINDERS_QUERY_PARAMS,
+  );
+
+  if (unexpectedParamsError) {
+    return unexpectedParamsError;
+  }
+
+  const size = parseStringParam(req.query.size, undefined);
+
+  if (size && Number.isNaN(Number(size))) {
+    return res
+      .status(400)
+      .send({ message: "Invalid size parameter. Must be a number" });
   }
 
   next();

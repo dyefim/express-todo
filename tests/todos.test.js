@@ -674,7 +674,7 @@ describe("todos have due date and reminder", () => {
         .get("/todos/reminders/due")
         .expect(200);
 
-      return body.map((todo) => todo.title);
+      return body.data.map((todo) => todo.title);
     };
 
     test("returns todos whose remindAt has passed", async () => {
