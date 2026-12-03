@@ -7,7 +7,12 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!!**/contract.d.ts", "!!**/contract.json"]
+    "includes": [
+      "**",
+      "!!**/contract.d.ts",
+      "!!**/contract.json",
+      "!!migrations"
+    ]
   },
   "formatter": {
     "enabled": true,
