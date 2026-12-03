@@ -260,11 +260,15 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
         return "invalid_dates" as const;
       }
 
+      const hasRemindAtChanged =
+        remindAt !== undefined && remindAt !== current.remindAt;
+
       await tx.orm.public.Tasks.where(where).update({
         title: title ?? undefined,
         done: done ?? undefined,
         dueAt: effectiveDue,
         remindAt: effectiveRemind,
+        ...(hasRemindAtChanged && { remindedAt: null }),
       });
 
       if (Array.isArray(categories)) {
