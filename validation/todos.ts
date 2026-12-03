@@ -95,10 +95,9 @@ const getSizeParamError = (size: unknown) => {
   if (size === undefined) return;
 
   if (
-    Number.isNaN(Number(size)) ||
-    Number(size) <= 0 ||
-    Number(size) > 100 ||
-    !Number.isInteger(Number(size))
+    !/^\d+$/.test(String(size)) || // disallow non-integer notations
+    Number(size) < 1 ||
+    Number(size) > 100
   ) {
     return "Invalid size parameter. Must be a positive integer between 1 and 100";
   }
@@ -110,14 +109,14 @@ const getQueryError = (query: Record<string, unknown>) => {
     ALLOWED_QUERY_PARAMS,
   );
 
+  if (unexpectedParamsError) {
+    return unexpectedParamsError;
+  }
+
   const sizeParamError = getSizeParamError(query.size);
 
   if (sizeParamError) {
     return sizeParamError;
-  }
-
-  if (unexpectedParamsError) {
-    return unexpectedParamsError;
   }
 
   const sort = parseStringParam(query.sort, undefined);
@@ -169,18 +168,10 @@ export const validateTodoRemindersQuery: RequestHandler = (req, res, next) => {
     return res.status(400).send({ message: unexpectedParamsError });
   }
 
-  const size = parseStringParam(req.query.size, undefined);
-
   const sizeParamError = getSizeParamError(req.query.size);
 
   if (sizeParamError) {
     return res.status(400).send({ message: sizeParamError });
-  }
-
-  if (size && Number.isNaN(Number(size))) {
-    return res
-      .status(400)
-      .send({ message: "Invalid size parameter. Must be a number" });
   }
 
   next();

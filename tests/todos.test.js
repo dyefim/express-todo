@@ -750,6 +750,95 @@ describe("todos have due date and reminder", () => {
       assert.deepStrictEqual(await fetchDue(userA), []);
     });
 
+    test("rejects unknown query params", async () => {
+      const userRequest = await asUser(userA);
+      await userRequest.get("/todos/reminders/due?foo=1").expect(400);
+    });
+
+    test("validates size", async () => {
+      const userRequest = await asUser(userA);
+      for (const size of ["0", "-1", "101", "1.5", "abc", "1e1", "0x10", ""]) {
+        await userRequest.get(`/todos/reminders/due?size=${size}`).expect(400);
+      }
+    });
+
+    test("respects size and orders by remindAt", async () => {
+      await seedTodo(userA, {
+        title: "Second",
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+      });
+      await seedTodo(userA, {
+        title: "First",
+        remindAt: inHours(-3),
+        dueAt: inHours(5),
+      });
+      await seedTodo(userA, {
+        title: "Third",
+        remindAt: inHours(-0.5),
+        dueAt: inHours(5),
+      });
+
+      const userRequest = await asUser(userA);
+      const { body } = await userRequest
+        .get("/todos/reminders/due?size=2")
+        .expect(200);
+      assert.deepStrictEqual(
+        body.data.map((t) => t.title),
+        ["First", "Second"],
+      );
+      assert.deepStrictEqual(await fetchDue(userA), ["Third"]);
+    });
+
+    test("does not return done todos", async () => {
+      await seedTodo(userA, {
+        remindAt: inHours(-1),
+        dueAt: inHours(5),
+        done: true,
+      });
+      assert.deepStrictEqual(await fetchDue(userA), []);
+    });
+
+    test("a rescheduled reminder fires again", async () => {
+      const todo = await seedTodo(userA, {
+        title: "Again",
+        remindAt: inHours(-1),
+        dueAt: inHours(48),
+      });
+      assert.deepStrictEqual(await fetchDue(userA), ["Again"]);
+
+      const userRequest = await asUser(userA);
+      await userRequest
+        .patch(`/todos/${todo.id}`)
+        .send({ remindAt: inHours(1).toISOString() })
+        .expect(200);
+
+      const row = await prismaDb.orm.public.Tasks.where({
+        id: todo.id,
+      }).first();
+      assert.strictEqual(row.remindedAt, null);
+    });
+
+    test("marking done and undone keeps remindAt", async () => {
+      const remindAt = inHours(2);
+      const todo = await seedTodo(userA, { remindAt, dueAt: inHours(5) });
+      const userRequest = await asUser(userA);
+
+      await userRequest
+        .patch(`/todos/${todo.id}`)
+        .send({ done: true })
+        .expect(200);
+      await userRequest
+        .patch(`/todos/${todo.id}`)
+        .send({ done: false })
+        .expect(200);
+
+      const row = await prismaDb.orm.public.Tasks.where({
+        id: todo.id,
+      }).first();
+      assert.strictEqual(row.remindAt.getTime(), remindAt.getTime());
+    });
+
     test("requires authentication", async () => {
       await request(app).get("/todos/reminders/due").expect(401);
     });

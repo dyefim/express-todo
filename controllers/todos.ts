@@ -132,6 +132,7 @@ export const getTodoReminders: RequestHandler = async (req, res, next) => {
       const due = await tx.orm.public.Tasks.where({
         createdBy: req.user?.id,
         isDeleted: false,
+        done: false,
       })
         .where((t) => and(t.remindedAt.eq(null), t.remindAt.lte(now)))
         .orderBy([(t) => t.remindAt.asc(), (t) => t.id.asc()])
@@ -261,7 +262,8 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
       }
 
       const hasRemindAtChanged =
-        remindAt !== undefined && remindAt !== current.remindAt;
+        remindAt !== undefined &&
+        remindAt?.getTime() !== current.remindAt?.getTime();
 
       await tx.orm.public.Tasks.where(where).update({
         title: title ?? undefined,
