@@ -16,6 +16,7 @@ import {
   validateDueAt,
   validateRemindAt,
   validateTaskName,
+  validateTodosQuery,
 } from "../validation/todos";
 
 const router = express.Router();
@@ -30,7 +31,7 @@ router.use(limiter);
 
 router.use(verifyToken);
 
-router.get("/", validate, getTodos);
+router.get("/", validateTodosQuery, getTodos);
 
 router.get("/:id", getTodoById);
 

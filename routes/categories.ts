@@ -9,7 +9,6 @@ import {
   getCategoryById,
   updateCategory,
 } from "../controllers/categories";
-import validate from "../middleware/validate";
 import { validateCategoryName } from "../validation/categories";
 
 const router = express.Router();
@@ -24,7 +23,7 @@ router.use(limiter);
 
 router.use(verifyToken);
 
-router.get("/", validate, getCategories);
+router.get("/", getCategories);
 
 router.get("/:id", getCategoryById);
 

@@ -10,3 +10,14 @@ export const parseStringParam = (
 ) => {
   return typeof value === "string" ? value : fallback;
 };
+
+export const parseBooleanParam = (
+  value: unknown,
+  fallback: boolean | undefined,
+) => {
+  if (typeof value === "string") {
+    if (value.toLowerCase() === "true") return true;
+    if (value.toLowerCase() === "false") return false;
+  }
+  return fallback;
+};

@@ -1,8 +1,13 @@
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { websearchToTsquery } from "@prisma/orm-postgres/target/full-text";
 import type { RequestHandler } from "express";
 import { db } from "../prisma/db";
 
-import { parseIntParam, parseStringParam } from "../utils/parse";
+import {
+  parseBooleanParam,
+  parseIntParam,
+  parseStringParam,
+} from "../utils/parse";
 
 const sortFields = {
   created_at: "createdAt",
@@ -32,6 +37,14 @@ const linkCategories = async (
   );
 };
 
+const withOverdue = <T extends { done: boolean | null; dueAt: Date | null }>(
+  t: T,
+  now = new Date(),
+) => ({
+  ...t,
+  overdue: !t.done && t.dueAt != null && t.dueAt < now,
+});
+
 export const getTodos: RequestHandler = async (req, res, next) => {
   try {
     const { order } = req.query;
@@ -40,6 +53,9 @@ export const getTodos: RequestHandler = async (req, res, next) => {
     const size = parseIntParam(req.query.size, 10);
     const sort = parseStringParam(req.query.sort, undefined);
     const search = parseStringParam(req.query.search, undefined);
+    const overdue = parseBooleanParam(req.query.overdue, undefined);
+    const dueBefore = parseStringParam(req.query.due_before, undefined);
+    const dueAfter = parseStringParam(req.query.due_after, undefined);
 
     const sortField =
       sort && Object.hasOwn(sortFields, sort)
@@ -49,13 +65,39 @@ export const getTodos: RequestHandler = async (req, res, next) => {
 
     const zeroBasedPage = Math.max(0, page - 1);
 
+    const now = new Date();
+
     const tasks = db.orm.public.Tasks.where({
       createdBy: req.user?.id,
       isDeleted: false,
     });
+
+    let byDue = tasks;
+    if (dueBefore) {
+      byDue = byDue.where((t) => t.dueAt.lt(new Date(dueBefore)));
+    }
+    if (dueAfter) {
+      byDue = byDue.where((t) => t.dueAt.gt(new Date(dueAfter)));
+    }
+
+    const byOverdue =
+      overdue === undefined
+        ? byDue // overdue is not specified
+        : overdue
+          ? byDue.where((t) =>
+              // overdue is true
+              and(or(t.done.eq(false), t.done.isNull()), t.dueAt.lt(now)),
+            )
+          : byDue.where((t) =>
+              // overdue is false
+              or(t.done.eq(true), t.dueAt.isNull(), t.dueAt.gte(now)),
+            );
+
     const filtered = search
-      ? tasks.where((t) => t.title.fullTextMatches(websearchToTsquery(search)))
-      : tasks;
+      ? byOverdue.where((t) =>
+          t.title.fullTextMatches(websearchToTsquery(search)),
+        )
+      : byOverdue;
 
     const [{ total }, todos] = await Promise.all([
       filtered.aggregate((t) => ({ total: t.count() })),
@@ -67,7 +109,7 @@ export const getTodos: RequestHandler = async (req, res, next) => {
     ]);
 
     return res.json({
-      data: todos,
+      data: todos.map((t) => withOverdue(t, now)),
       page: {
         size,
         totalElements: total,
@@ -98,7 +140,7 @@ export const getTodoById: RequestHandler = async (req, res, next) => {
 
     if (task) {
       res.json({
-        ...task,
+        ...withOverdue(task),
         categories: task.taskCategories.map((tc) => tc.category?.name),
       });
     } else {
@@ -148,7 +190,7 @@ export const createTodo: RequestHandler = async (req, res, next) => {
     const { taskCategories, ...task } = todoWithCategories;
 
     res.status(201).json({
-      ...task,
+      ...withOverdue(task),
       categories: taskCategories.map((tc) => tc.category?.name),
     });
   } catch (error) {

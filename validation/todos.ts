@@ -1,4 +1,4 @@
-import type { Request } from "express";
+import type { RequestHandler } from "express";
 import { body } from "express-validator";
 import { parseStringParam } from "../utils/parse";
 
@@ -65,6 +65,9 @@ export const validateRemindAt = body(["remindAt"])
   });
 
 const ALLOWED_QUERY_PARAMS = new Set([
+  "overdue",
+  "due_before",
+  "due_after",
   "sort",
   "order",
   "search",
@@ -73,47 +76,54 @@ const ALLOWED_QUERY_PARAMS = new Set([
 ]);
 const SORT_FIELDS = new Set(["title", "created_at"]);
 const ORDER_VALUES = new Set(["asc", "desc"]);
+const BOOLEAN_VALUES = new Set(["true", "false"]);
 
-export const validateQueryParams = (req: Request) => {
-  const { query } = req;
-
+const getQueryError = (query: Record<string, unknown>) => {
   const hasUnknownQueryParam = Object.keys(query).some(
     (key) => !ALLOWED_QUERY_PARAMS.has(key),
   );
 
   if (hasUnknownQueryParam) {
-    return {
-      error: `Invalid query parameter. Allowed query parameters are: ${Array.from(ALLOWED_QUERY_PARAMS).join(", ")}`,
-    };
+    return `Invalid query parameter. Allowed query parameters are: ${Array.from(ALLOWED_QUERY_PARAMS).join(", ")}`;
   }
 
-  const hasMultipleInstancesOfQueryParam = Object.keys(query).some((key) =>
-    Array.isArray(query[key]),
-  );
-
-  if (hasMultipleInstancesOfQueryParam) {
-    return {
-      error: "Multiple instances of the same query parameter are not allowed",
-    };
+  if (Object.values(query).some(Array.isArray)) {
+    return "Multiple instances of the same query parameter are not allowed";
   }
 
   const sort = parseStringParam(query.sort, undefined);
 
-  const hasInvalidSortField = sort && !SORT_FIELDS.has(sort);
-
-  if (hasInvalidSortField) {
-    return {
-      error: `Invalid sort parameter. Allowed sort fields are: ${Array.from(SORT_FIELDS).join(", ")}`,
-    };
+  if (sort && !SORT_FIELDS.has(sort)) {
+    return `Invalid sort parameter. Allowed sort fields are: ${Array.from(SORT_FIELDS).join(", ")}`;
   }
 
   const order = parseStringParam(query.order, undefined);
 
-  const hasInvalidOrderValue = order && !ORDER_VALUES.has(order);
-
-  if (hasInvalidOrderValue) {
-    return {
-      error: `Invalid order parameter. Allowed order values are: ${Array.from(ORDER_VALUES).join(", ")}`,
-    };
+  if (order && !ORDER_VALUES.has(order)) {
+    return `Invalid order parameter. Allowed order values are: ${Array.from(ORDER_VALUES).join(", ")}`;
   }
+
+  const overdue = parseStringParam(query.overdue, undefined);
+
+  if (overdue && !BOOLEAN_VALUES.has(overdue.toLowerCase())) {
+    return "Invalid overdue parameter. Allowed values are: true, false";
+  }
+
+  for (const key of ["due_before", "due_after"]) {
+    const value = parseStringParam(query[key], undefined);
+
+    if (value && Number.isNaN(Date.parse(value))) {
+      return `Invalid ${key} parameter. Must be an ISO 8601 date`;
+    }
+  }
+};
+
+export const validateTodosQuery: RequestHandler = (req, res, next) => {
+  const error = getQueryError(req.query);
+
+  if (error) {
+    return res.status(400).send({ message: error });
+  }
+
+  next();
 };
