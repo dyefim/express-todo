@@ -22,8 +22,8 @@ const swaggerSpec = swaggerJSDoc({
           properties: {
             id: { type: "integer" },
             name: { type: "string" },
-            created_at: { type: "string", format: "date-time" },
-            created_by: { type: "integer" },
+            createdAt: { type: "string", format: "date-time" },
+            createdBy: { type: "integer" },
           },
         },
         Todo: {
@@ -32,9 +32,23 @@ const swaggerSpec = swaggerJSDoc({
             id: { type: "integer" },
             title: { type: "string" },
             done: { type: "boolean" },
-            created_at: { type: "string", format: "date-time" },
-            created_by: { type: "integer" },
-            is_deleted: { type: "boolean" },
+            dueAt: { type: "string", format: "date-time", nullable: true },
+            remindAt: { type: "string", format: "date-time", nullable: true },
+            remindedAt: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description:
+                "Set when the todo is returned by GET /todos/reminders/due; reset to null when remindAt changes.",
+            },
+            overdue: {
+              type: "boolean",
+              description:
+                "True when the todo is not done and dueAt is in the past.",
+            },
+            createdAt: { type: "string", format: "date-time" },
+            createdBy: { type: "integer" },
+            isDeleted: { type: "boolean" },
             categories: {
               type: "array",
               items: { type: "string" },
