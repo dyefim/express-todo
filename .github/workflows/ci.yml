@@ -48,3 +48,33 @@ jobs:
         run: PGPASSWORD=password psql -h localhost -U lorem_ipsum -d express_todo_test -f scripts/init.sql
 
       - run: npm test
+
+  migrate:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Never run two migrations against prod at once
+    concurrency: prod-migrate
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Apply pending migrations to production
+        run: npx prisma db migrate --db "$PROD_DATABASE_URL"
+        env:
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          # prisma.config.ts imports config/env.ts, which requires these.
+          # The real connection comes from --db, so the values are placeholders.
+          POSTGRES_USER: unused
+          POSTGRES_PASSWORD: unused
+          POSTGRES_DB: unused
+          JWT_SECRET_KEY: unused
+          TOKEN_HEADER_KEY: unused
