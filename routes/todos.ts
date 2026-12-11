@@ -3,10 +3,11 @@ import rateLimit from "express-rate-limit";
 import env from "../config/env";
 import { verifyToken } from "../controllers/auth";
 import {
+  ackTodoReminders,
+  claimTodoReminders,
   createTodo,
   deleteTodo,
   getTodoById,
-  getTodoReminders,
   getTodos,
   updateTodo,
 } from "../controllers/todos";
@@ -16,6 +17,7 @@ import {
   validateDone,
   validateDueAt,
   validateRemindAt,
+  validateReminderAck,
   validateTaskName,
   validateTodoRemindersQuery,
   validateTodosQuery,
@@ -35,7 +37,8 @@ router.use(verifyToken);
 
 router.get("/", validateTodosQuery, getTodos);
 
-router.get("/reminders/due", validateTodoRemindersQuery, getTodoReminders);
+router.post("/reminders/claim", validateTodoRemindersQuery, claimTodoReminders);
+router.post("/reminders/ack", validateReminderAck, validate, ackTodoReminders);
 
 router.get("/:id", getTodoById);
 

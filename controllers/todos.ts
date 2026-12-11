@@ -14,6 +14,8 @@ const sortFields = {
   title: "title",
 } as const;
 
+const REMINDER_LEASE_MS = 60_000;
+
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 // Matches the old `INSERT ... SELECT id FROM categories WHERE id = ANY(...)`: duplicates and unknown IDs are skipped.
@@ -122,7 +124,7 @@ export const getTodos: RequestHandler = async (req, res, next) => {
   }
 };
 
-export const getTodoReminders: RequestHandler = async (req, res, next) => {
+export const claimTodoReminders: RequestHandler = async (req, res, next) => {
   try {
     const size = parseIntParam(req.query.size, 10);
 
@@ -134,7 +136,13 @@ export const getTodoReminders: RequestHandler = async (req, res, next) => {
         isDeleted: false,
         done: false,
       })
-        .where((t) => and(t.remindedAt.eq(null), t.remindAt.lte(now)))
+        .where((t) =>
+          and(
+            t.remindedAt.eq(null),
+            t.remindAt.lte(now),
+            or(t.remindingUntil.eq(null), t.remindingUntil.lt(now)),
+          ),
+        )
         .orderBy([(t) => t.remindAt.asc(), (t) => t.id.asc()])
         .limit(size)
         .forUpdate({ skipLocked: true })
@@ -142,12 +150,14 @@ export const getTodoReminders: RequestHandler = async (req, res, next) => {
 
       if (due.length === 0) return [];
 
-      // mark todos as reminded
+      const leaseUntil = new Date(now.getTime() + REMINDER_LEASE_MS);
+
+      // mark todos as being reminded until the lease expires
       await tx.orm.public.Tasks.where((t) =>
         t.id.in(due.map((d) => d.id)),
-      ).updateAndCount({ remindedAt: now });
+      ).updateAndCount({ remindingUntil: leaseUntil });
 
-      return due.map((d) => ({ ...d, remindedAt: now }));
+      return due.map((d) => ({ ...d, remindingUntil: leaseUntil }));
     });
 
     return res.json({
@@ -270,7 +280,7 @@ export const updateTodo: RequestHandler = async (req, res, next) => {
         done: done ?? undefined,
         dueAt: effectiveDue,
         remindAt: effectiveRemind,
-        ...(hasRemindAtChanged && { remindedAt: null }),
+        ...(hasRemindAtChanged && { remindedAt: null, remindingUntil: null }),
       });
 
       if (Array.isArray(categories)) {
@@ -315,6 +325,26 @@ export const deleteTodo: RequestHandler = async (req, res, next) => {
     }
 
     res.status(204).send();
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const ackTodoReminders: RequestHandler = async (req, res, next) => {
+  try {
+    const now = new Date();
+    const ids: number[] = req.body.ids;
+
+    const acknowledged = await db.orm.public.Tasks.where({
+      createdBy: req.user?.id,
+      isDeleted: false,
+    })
+      .where((t) =>
+        and(t.id.in(ids), t.remindedAt.eq(null), t.remindAt.lte(now)),
+      )
+      .updateAndCount({ remindedAt: now, remindingUntil: null });
+
+    return res.json({ acknowledged });
   } catch (error) {
     next(error);
   }

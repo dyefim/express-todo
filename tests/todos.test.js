@@ -668,14 +668,26 @@ describe("todos have due date and reminder", () => {
   });
 
   describe("reminders", () => {
-    const fetchDue = async (user) => {
+    const claim = async (user) => {
       const userRequest = await asUser(user);
       const { body } = await userRequest
-        .get("/todos/reminders/due")
+        .post("/todos/reminders/claim")
         .expect(200);
 
-      return body.data.map((todo) => todo.title);
+      return body.data;
     };
+
+    const fetchDue = async (user) => (await claim(user)).map((t) => t.title);
+
+    const ack = async (user, ids) => {
+      const userRequest = await asUser(user);
+      return userRequest.post("/todos/reminders/ack").send({ ids });
+    };
+
+    const getRow = (id) => prismaDb.orm.public.Tasks.where({ id }).first();
+
+    const seedDue = (user, fields = {}) =>
+      seedTodo(user, { remindAt: inHours(-1), dueAt: inHours(5), ...fields });
 
     test("returns todos whose remindAt has passed", async () => {
       await seedTodo(userA, {
@@ -748,7 +760,7 @@ describe("todos have due date and reminder", () => {
 
       const userRequest = await asUser(userA);
       const { body } = await userRequest
-        .get("/todos/reminders/due?size=2")
+        .post("/todos/reminders/claim?size=2")
         .expect(200);
       assert.deepStrictEqual(
         body.data.map((t) => t.title),
@@ -806,229 +818,220 @@ describe("todos have due date and reminder", () => {
       assert.strictEqual(row.remindAt.getTime(), remindAt.getTime());
     });
 
-    test("requires authentication", async () => {
-      await request(app).get("/todos/reminders/due").expect(401);
-    });
-  });
-});
+    describe("claim", () => {
+      test("leases the reminder without marking it reminded", async () => {
+        const todo = await seedDue(userA);
 
-const claim = async (user) => {
-  const userRequest = await asUser(user);
-  const { body } = await userRequest.post("/todos/reminders/claim").expect(200);
+        assert.strictEqual((await claim(userA)).length, 1);
 
-  return body.data;
-};
+        const row = await getRow(todo.id);
+        assert.strictEqual(row.remindedAt, null);
+        assert.ok(row.remindingUntil > new Date());
+      });
 
-const fetchDue = async (user) => (await claim(user)).map((t) => t.title);
+      test("a leased reminder is not returned again", async () => {
+        await seedDue(userA);
 
-const ack = async (user, ids) => {
-  const userRequest = await asUser(user);
-  return userRequest.post("/todos/reminders/ack").send({ ids });
-};
+        assert.strictEqual((await claim(userA)).length, 1);
+        assert.deepStrictEqual(await claim(userA), []);
+      });
 
-const getRow = (id) => prismaDb.orm.public.Tasks.where({ id }).first();
+      test("does not hand the same reminder to concurrent callers", async () => {
+        await seedDue(userA);
 
-const seedDue = (user, fields = {}) =>
-  seedTodo(user, { remindAt: inHours(-1), dueAt: inHours(5), ...fields });
+        const results = await Promise.all(
+          Array.from({ length: 5 }, () => claim(userA)),
+        );
 
-describe("claim", () => {
-  test("leases the reminder without marking it reminded", async () => {
-    const todo = await seedDue(userA);
+        assert.strictEqual(results.flat().length, 1);
+      });
 
-    assert.strictEqual((await claim(userA)).length, 1);
+      test("returns a reminder again once its lease has expired", async () => {
+        await seedDue(userA, {
+          title: "Retry",
+          remindingUntil: inHours(-0.01),
+        });
 
-    const row = await getRow(todo.id);
-    assert.strictEqual(row.remindedAt, null);
-    assert.ok(row.remindingUntil > new Date());
-  });
+        assert.deepStrictEqual(await fetchDue(userA), ["Retry"]);
+      });
 
-  test("a leased reminder is not returned again", async () => {
-    await seedDue(userA);
+      test("skips a reminder whose lease is still active", async () => {
+        await seedDue(userA, { remindingUntil: inHours(1) });
 
-    assert.strictEqual((await claim(userA)).length, 1);
-    assert.deepStrictEqual(await claim(userA), []);
-  });
+        assert.deepStrictEqual(await fetchDue(userA), []);
+      });
 
-  test("does not hand the same reminder to concurrent callers", async () => {
-    await seedDue(userA);
+      test("requires authentication", async () => {
+        await request(app).post("/todos/reminders/claim").expect(401);
+      });
 
-    const results = await Promise.all(
-      Array.from({ length: 5 }, () => claim(userA)),
-    );
+      test("rejects unknown query params", async () => {
+        const userRequest = await asUser(userA);
+        await userRequest.post("/todos/reminders/claim?foo=1").expect(400);
+      });
 
-    assert.strictEqual(results.flat().length, 1);
-  });
-
-  test("returns a reminder again once its lease has expired", async () => {
-    await seedDue(userA, { title: "Retry", remindingUntil: inHours(-0.01) });
-
-    assert.deepStrictEqual(await fetchDue(userA), ["Retry"]);
-  });
-
-  test("skips a reminder whose lease is still active", async () => {
-    await seedDue(userA, { remindingUntil: inHours(1) });
-
-    assert.deepStrictEqual(await fetchDue(userA), []);
-  });
-
-  test("requires authentication", async () => {
-    await request(app).post("/todos/reminders/claim").expect(401);
-  });
-
-  test("rejects unknown query params", async () => {
-    const userRequest = await asUser(userA);
-    await userRequest.get("/todos/reminders/due?foo=1").expect(400);
-  });
-
-  test("validates size", async () => {
-    const userRequest = await asUser(userA);
-    for (const size of ["0", "-1", "101", "1.5", "abc", "1e1", "0x10", ""]) {
-      await userRequest.get(`/todos/reminders/due?size=${size}`).expect(400);
-    }
-  });
-});
-
-describe("ack", () => {
-  test("marks claimed reminders as reminded and clears the lease", async () => {
-    const todo = await seedDue(userA);
-    await claim(userA);
-
-    const res = await ack(userA, [todo.id]).then((r) => r);
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(res.body.acknowledged, 1);
-
-    const row = await getRow(todo.id);
-    assert.ok(row.remindedAt);
-    assert.strictEqual(row.remindingUntil, null);
-  });
-
-  test("an acked reminder never comes back, even after the lease would have expired", async () => {
-    const todo = await seedDue(userA);
-    await claim(userA);
-    await ack(userA, [todo.id]);
-
-    await prismaDb.orm.public.Tasks.where({ id: todo.id }).update({
-      remindingUntil: inHours(-1),
+      test("validates size", async () => {
+        const userRequest = await asUser(userA);
+        for (const size of [
+          "0",
+          "-1",
+          "101",
+          "1.5",
+          "abc",
+          "1e1",
+          "0x10",
+          "",
+        ]) {
+          await userRequest
+            .post(`/todos/reminders/claim?size=${size}`)
+            .expect(400);
+        }
+      });
     });
 
-    assert.deepStrictEqual(await claim(userA), []);
-  });
+    describe("ack", () => {
+      test("marks claimed reminders as reminded and clears the lease", async () => {
+        const todo = await seedDue(userA);
+        await claim(userA);
 
-  test("acknowledges several todos in one request", async () => {
-    const todos = await Promise.all([
-      seedDue(userA),
-      seedDue(userA),
-      seedDue(userA),
-    ]);
-    await claim(userA);
+        const res = await ack(userA, [todo.id]).then((r) => r);
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(res.body.acknowledged, 1);
 
-    const res = await ack(
-      userA,
-      todos.map((t) => t.id),
-    );
+        const row = await getRow(todo.id);
+        assert.ok(row.remindedAt);
+        assert.strictEqual(row.remindingUntil, null);
+      });
 
-    assert.strictEqual(res.body.acknowledged, 3);
-    assert.deepStrictEqual(await claim(userA), []);
-  });
+      test("an acked reminder never comes back, even after the lease would have expired", async () => {
+        const todo = await seedDue(userA);
+        await claim(userA);
+        await ack(userA, [todo.id]);
 
-  test("is idempotent", async () => {
-    const todo = await seedDue(userA);
-    await claim(userA);
+        await prismaDb.orm.public.Tasks.where({ id: todo.id }).update({
+          remindingUntil: inHours(-1),
+        });
 
-    const first = await ack(userA, [todo.id]);
-    const second = await ack(userA, [todo.id]);
+        assert.deepStrictEqual(await claim(userA), []);
+      });
 
-    assert.strictEqual(first.status, 200);
-    assert.strictEqual(first.body.acknowledged, 1);
-    assert.strictEqual(second.status, 200);
-    assert.strictEqual(second.body.acknowledged, 0);
-  });
+      test("acknowledges several todos in one request", async () => {
+        const todos = await Promise.all([
+          seedDue(userA),
+          seedDue(userA),
+          seedDue(userA),
+        ]);
+        await claim(userA);
 
-  test("ignores other users' todos", async () => {
-    const todo = await seedDue(userB);
-    await claim(userB);
+        const res = await ack(
+          userA,
+          todos.map((t) => t.id),
+        );
 
-    const res = await ack(userA, [todo.id]);
+        assert.strictEqual(res.body.acknowledged, 3);
+        assert.deepStrictEqual(await claim(userA), []);
+      });
 
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(res.body.acknowledged, 0);
-    assert.strictEqual((await getRow(todo.id)).remindedAt, null);
-  });
+      test("is idempotent", async () => {
+        const todo = await seedDue(userA);
+        await claim(userA);
 
-  test("ignores unknown ids", async () => {
-    const res = await ack(userA, [999999999]);
+        const first = await ack(userA, [todo.id]);
+        const second = await ack(userA, [todo.id]);
 
-    assert.strictEqual(res.status, 200);
-    assert.strictEqual(res.body.acknowledged, 0);
-  });
+        assert.strictEqual(first.status, 200);
+        assert.strictEqual(first.body.acknowledged, 1);
+        assert.strictEqual(second.status, 200);
+        assert.strictEqual(second.body.acknowledged, 0);
+      });
 
-  test("does not mark a reminder that is not due yet", async () => {
-    const todo = await seedTodo(userA, {
-      remindAt: inHours(1),
-      dueAt: inHours(5),
+      test("ignores other users' todos", async () => {
+        const todo = await seedDue(userB);
+        await claim(userB);
+
+        const res = await ack(userA, [todo.id]);
+
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(res.body.acknowledged, 0);
+        assert.strictEqual((await getRow(todo.id)).remindedAt, null);
+      });
+
+      test("ignores unknown ids", async () => {
+        const res = await ack(userA, [999999999]);
+
+        assert.strictEqual(res.status, 200);
+        assert.strictEqual(res.body.acknowledged, 0);
+      });
+
+      test("does not mark a reminder that is not due yet", async () => {
+        const todo = await seedTodo(userA, {
+          remindAt: inHours(1),
+          dueAt: inHours(5),
+        });
+
+        const res = await ack(userA, [todo.id]);
+
+        assert.strictEqual(res.body.acknowledged, 0);
+        assert.strictEqual((await getRow(todo.id)).remindedAt, null);
+      });
+
+      test("a reminder rescheduled between claim and ack is not marked as sent", async () => {
+        const todo = await seedDue(userA);
+        await claim(userA);
+
+        const userRequest = await asUser(userA);
+        await userRequest
+          .patch(`/todos/${todo.id}`)
+          .send({ remindAt: inHours(2).toISOString() })
+          .expect(200);
+
+        const res = await ack(userA, [todo.id]);
+
+        assert.strictEqual(res.body.acknowledged, 0);
+        assert.strictEqual((await getRow(todo.id)).remindedAt, null);
+      });
+
+      test("rejects invalid bodies", async () => {
+        const userRequest = await asUser(userA);
+        const bad = [
+          {},
+          { ids: [] },
+          { ids: "1" },
+          { ids: ["a"] },
+          { ids: [1.5] },
+          { ids: [0] },
+          { ids: [-1] },
+          { ids: Array.from({ length: 101 }, (_, i) => i + 1) },
+        ];
+
+        for (const body of bad) {
+          await userRequest.post("/todos/reminders/ack").send(body).expect(400);
+        }
+      });
+
+      test("requires authentication", async () => {
+        await request(app)
+          .post("/todos/reminders/ack")
+          .send({ ids: [1] })
+          .expect(401);
+      });
     });
 
-    const res = await ack(userA, [todo.id]);
+    describe("rescheduling", () => {
+      test("clears both remindedAt and the lease", async () => {
+        const todo = await seedDue(userA);
+        await claim(userA);
 
-    assert.strictEqual(res.body.acknowledged, 0);
-    assert.strictEqual((await getRow(todo.id)).remindedAt, null);
-  });
+        const userRequest = await asUser(userA);
+        await userRequest
+          .patch(`/todos/${todo.id}`)
+          .send({ remindAt: inHours(2).toISOString() })
+          .expect(200);
 
-  test("a reminder rescheduled between claim and ack is not marked as sent", async () => {
-    const todo = await seedDue(userA);
-    await claim(userA);
-
-    const userRequest = await asUser(userA);
-    await userRequest
-      .patch(`/todos/${todo.id}`)
-      .send({ remindAt: inHours(2).toISOString() })
-      .expect(200);
-
-    const res = await ack(userA, [todo.id]);
-
-    assert.strictEqual(res.body.acknowledged, 0);
-    assert.strictEqual((await getRow(todo.id)).remindedAt, null);
-  });
-
-  test("rejects invalid bodies", async () => {
-    const userRequest = await asUser(userA);
-    const bad = [
-      {},
-      { ids: [] },
-      { ids: "1" },
-      { ids: ["a"] },
-      { ids: [1.5] },
-      { ids: [0] },
-      { ids: [-1] },
-      { ids: Array.from({ length: 101 }, (_, i) => i + 1) },
-    ];
-
-    for (const body of bad) {
-      await userRequest.post("/todos/reminders/ack").send(body).expect(400);
-    }
-  });
-
-  test("requires authentication", async () => {
-    await request(app)
-      .post("/todos/reminders/ack")
-      .send({ ids: [1] })
-      .expect(401);
-  });
-});
-
-describe("rescheduling", () => {
-  test("clears both remindedAt and the lease", async () => {
-    const todo = await seedDue(userA);
-    await claim(userA);
-
-    const userRequest = await asUser(userA);
-    await userRequest
-      .patch(`/todos/${todo.id}`)
-      .send({ remindAt: inHours(2).toISOString() })
-      .expect(200);
-
-    const row = await getRow(todo.id);
-    assert.strictEqual(row.remindedAt, null);
-    assert.strictEqual(row.remindingUntil, null);
+        const row = await getRow(todo.id);
+        assert.strictEqual(row.remindedAt, null);
+        assert.strictEqual(row.remindingUntil, null);
+      });
+    });
   });
 });
