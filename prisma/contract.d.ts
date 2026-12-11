@@ -23,7 +23,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'a6fbc0c66c30ed71a3978da89b44aa6ce35d1e5a00510638ee848a3bc3c9ed8a'>;
+  StorageHashBase<'d9a27ecc8bb89732bd3444c6a65abb2413f7dc93300cbdcd5d627b1d113f848b'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -350,6 +350,7 @@ export namespace Models {
     isDeleted: FieldOutputTypes['public']['Tasks']['isDeleted'];
     remindAt: FieldOutputTypes['public']['Tasks']['remindAt'];
     remindedAt: FieldOutputTypes['public']['Tasks']['remindedAt'];
+    remindingUntil: FieldOutputTypes['public']['Tasks']['remindingUntil'];
     title: FieldOutputTypes['public']['Tasks']['title'];
     taskCategories: public_TaskCategories[];
     users: public_Users | null;
@@ -673,6 +674,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly reminded_at: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reminding_until: {
                   readonly dataType: 'pg/timestamptz';
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly nullable: true;
@@ -1048,6 +1055,13 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                 };
               };
+              readonly remindingUntil: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
               readonly title: {
                 readonly nullable: false;
                 readonly type: {
@@ -1094,6 +1108,7 @@ type ContractBase = Omit<
                 readonly isDeleted: { readonly column: 'is_deleted' };
                 readonly remindAt: { readonly column: 'remind_at' };
                 readonly remindedAt: { readonly column: 'reminded_at' };
+                readonly remindingUntil: { readonly column: 'reminding_until' };
                 readonly title: { readonly column: 'title' };
               };
             };

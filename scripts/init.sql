@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     due_at TIMESTAMPTZ,
     remind_at TIMESTAMPTZ,
     reminded_at TIMESTAMPTZ,
+    reminding_until TIMESTAMPTZ,
     is_deleted BOOLEAN DEFAULT false,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_by INTEGER REFERENCES users(id) ON DELETE CASCADE

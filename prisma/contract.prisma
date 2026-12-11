@@ -50,6 +50,7 @@ model Tasks {
   dueAt          TimestamptzJsDate? @map("due_at")
   remindAt       TimestamptzJsDate? @map("remind_at")
   remindedAt     TimestamptzJsDate? @map("reminded_at")
+  remindingUntil TimestamptzJsDate? @map("reminding_until")
   createdBy      Int?               @map("created_by")
   createdAt      TimestamptzJsDate? @default(now()) @map("created_at")
   isDeleted      Boolean?           @default(false) @map("is_deleted")
