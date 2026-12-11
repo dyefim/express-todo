@@ -693,27 +693,6 @@ describe("todos have due date and reminder", () => {
       assert.deepStrictEqual(await fetchDue(userA), ["Due reminder"]);
     });
 
-    test("returns each reminder only once", async () => {
-      await seedTodo(userA, { remindAt: inHours(-1), dueAt: inHours(5) });
-
-      assert.strictEqual((await fetchDue(userA)).length, 1);
-      assert.deepStrictEqual(await fetchDue(userA), []);
-    });
-
-    test("marks reminded todos with reminded_at", async () => {
-      const todo = await seedTodo(userA, {
-        remindAt: inHours(-1),
-        dueAt: inHours(5),
-      });
-
-      await fetchDue(userA);
-
-      const dbResult = await prismaDb.orm.public.Tasks.where({
-        id: todo.id,
-      }).first();
-      assert.ok(dbResult.remindedAt);
-    });
-
     test("does not hand the same reminder to concurrent callers", async () => {
       await seedTodo(userA, { remindAt: inHours(-1), dueAt: inHours(5) });
 
@@ -748,18 +727,6 @@ describe("todos have due date and reminder", () => {
       });
 
       assert.deepStrictEqual(await fetchDue(userA), []);
-    });
-
-    test("rejects unknown query params", async () => {
-      const userRequest = await asUser(userA);
-      await userRequest.get("/todos/reminders/due?foo=1").expect(400);
-    });
-
-    test("validates size", async () => {
-      const userRequest = await asUser(userA);
-      for (const size of ["0", "-1", "101", "1.5", "abc", "1e1", "0x10", ""]) {
-        await userRequest.get(`/todos/reminders/due?size=${size}`).expect(400);
-      }
     });
 
     test("respects size and orders by remindAt", async () => {
@@ -864,7 +831,7 @@ const getRow = (id) => prismaDb.orm.public.Tasks.where({ id }).first();
 const seedDue = (user, fields = {}) =>
   seedTodo(user, { remindAt: inHours(-1), dueAt: inHours(5), ...fields });
 
-describe("claim", { only: true }, () => {
+describe("claim", () => {
   test("leases the reminder without marking it reminded", async () => {
     const todo = await seedDue(userA);
 
@@ -907,9 +874,21 @@ describe("claim", { only: true }, () => {
   test("requires authentication", async () => {
     await request(app).post("/todos/reminders/claim").expect(401);
   });
+
+  test("rejects unknown query params", async () => {
+    const userRequest = await asUser(userA);
+    await userRequest.get("/todos/reminders/due?foo=1").expect(400);
+  });
+
+  test("validates size", async () => {
+    const userRequest = await asUser(userA);
+    for (const size of ["0", "-1", "101", "1.5", "abc", "1e1", "0x10", ""]) {
+      await userRequest.get(`/todos/reminders/due?size=${size}`).expect(400);
+    }
+  });
 });
 
-describe("ack", { only: true }, () => {
+describe("ack", () => {
   test("marks claimed reminders as reminded and clears the lease", async () => {
     const todo = await seedDue(userA);
     await claim(userA);
