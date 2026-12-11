@@ -176,3 +176,20 @@ export const validateTodoRemindersQuery: RequestHandler = (req, res, next) => {
 
   next();
 };
+
+const MAX_ACK_IDS = 100;
+const MAX_INT4 = 2_147_483_647;
+
+export const validateReminderAck = body("ids")
+  .isArray({ min: 1, max: MAX_ACK_IDS })
+  .withMessage(`ids must be an array of 1 to ${MAX_ACK_IDS} todo IDs`)
+  .bail()
+  .custom((ids: unknown[]) =>
+    ids.every(
+      (id) =>
+        Number.isInteger(id) &&
+        (id as number) > 0 &&
+        (id as number) <= MAX_INT4,
+    ),
+  )
+  .withMessage("Each id must be a positive integer");
