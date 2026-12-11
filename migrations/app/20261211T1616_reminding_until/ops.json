@@ -1,0 +1,62 @@
+[
+  {
+    "id": "column.public.tasks.reminding_until",
+    "label": "Add column \"reminding_until\" to \"tasks\"",
+    "operationClass": "additive",
+    "target": {
+      "id": "postgres",
+      "details": {
+        "schema": "public",
+        "objectType": "column",
+        "name": "reminding_until",
+        "table": "tasks"
+      }
+    },
+    "precheck": [
+      {
+        "description": "ensure column \"reminding_until\" is missing",
+        "sql": "SELECT NOT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "tasks",
+          "reminding_until"
+        ],
+        "expectation": {
+          "expects": "absent",
+          "object": "column \"reminding_until\" on \"tasks\""
+        }
+      }
+    ],
+    "execute": [
+      {
+        "description": "add column \"reminding_until\"",
+        "sql": "ALTER TABLE \"public\".\"tasks\" ADD COLUMN \"reminding_until\" timestamptz"
+      }
+    ],
+    "postcheck": [
+      {
+        "description": "verify column \"reminding_until\" exists",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"information_schema\".\"columns\" WHERE (\"table_schema\" = $1 AND \"table_name\" = $2 AND \"column_name\" = $3)) AS \"result\"",
+        "params": [
+          "public",
+          "tasks",
+          "reminding_until"
+        ],
+        "expectation": {
+          "expects": "present",
+          "object": "column \"reminding_until\" on \"tasks\""
+        }
+      },
+      {
+        "description": "verify column \"reminding_until\" has type \"timestamp with time zone\"",
+        "sql": "SELECT EXISTS (SELECT 1 AS \"one\" FROM \"pg_attribute\" AS \"a\" INNER JOIN \"pg_class\" AS \"c\" ON \"c\".\"oid\" = \"a\".\"attrelid\" INNER JOIN \"pg_namespace\" AS \"n\" ON \"n\".\"oid\" = \"c\".\"relnamespace\" WHERE (\"n\".\"nspname\" = $1 AND \"c\".\"relname\" = $2 AND \"a\".\"attname\" = $3 AND (format_type(\"a\".\"atttypid\", \"a\".\"atttypmod\")) = $4 AND NOT (\"a\".\"attisdropped\"))) AS \"result\"",
+        "params": [
+          "public",
+          "tasks",
+          "reminding_until",
+          "timestamp with time zone"
+        ]
+      }
+    ]
+  }
+]
