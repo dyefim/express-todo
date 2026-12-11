@@ -191,14 +191,16 @@
       404:
         description: Todo not found.
 
-/todos/reminders/due:
-  get:
-    summary: Get due reminders
+/todos/reminders/claim:
+  post:
+    summary: Claim due reminders
     description: >
       Returns the current user's not-done, not-deleted todos whose remindAt has
-      passed and that haven't been reminded yet, ordered by remindAt. The returned
-      todos are marked as reminded (remindedAt is set to now), so each reminder
-      is delivered only once.
+      passed and that haven't been acknowledged yet, ordered by remindAt. The
+      returned todos are leased for 60 seconds and are not marked as reminded.
+      Call POST /todos/reminders/ack to confirm delivery. If the ack doesn't
+      arrive, the todos are returned again after the lease expires, so clients
+      should dedupe by id.
     tags:
       - todos
     security:
@@ -214,6 +216,7 @@
           default: 10
     responses:
       200:
+        description: Claimed reminders (empty when nothing is due).
         content:
           application/json:
             schema:
@@ -223,6 +226,47 @@
                   type: array
                   items:
                     $ref: "#/components/schemas/Todo"
+      400:
+        $ref: "#/components/responses/BadRequest"
+      401:
+        $ref: "#/components/responses/Unauthorized"
+
+/todos/reminders/ack:
+  post:
+    summary: Acknowledge reminders
+    description: >
+      Marks the given due reminders as delivered. Unknown, already
+      acknowledged, not-yet-due and other users' IDs are ignored, so repeating
+      the request is safe.
+    tags:
+      - todos
+    security:
+      - bearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ids]
+            properties:
+              ids:
+                type: array
+                minItems: 1
+                maxItems: 100
+                items:
+                  type: integer
+                  minimum: 1
+    responses:
+      200:
+        description: Number of reminders marked as delivered.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acknowledged:
+                  type: integer
       400:
         $ref: "#/components/responses/BadRequest"
       401:

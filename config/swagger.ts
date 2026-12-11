@@ -39,7 +39,14 @@ const swaggerSpec = swaggerJSDoc({
               format: "date-time",
               nullable: true,
               description:
-                "Set when the todo is returned by GET /todos/reminders/due; reset to null when remindAt changes.",
+                "Set when the reminder is acknowledged via POST /todos/reminders/ack; reset to null when remindAt changes.",
+            },
+            remindingUntil: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description:
+                "Lease expiry while a claimed reminder awaits acknowledgement.",
             },
             overdue: {
               type: "boolean",
