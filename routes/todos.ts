@@ -16,8 +16,14 @@ import {
   validateCategories,
   validateDone,
   validateDueAt,
+  validateDueDates,
+  validateOrder,
+  validateOverdue,
+  validatePage,
   validateRemindAt,
   validateReminderAck,
+  validateSize,
+  validateSort,
   validateTaskName,
   validateTodoRemindersQuery,
   validateTodosQuery,
@@ -35,9 +41,30 @@ router.use(limiter);
 
 router.use(verifyToken);
 
-router.get("/", validateTodosQuery, getTodos);
+router.get(
+  "/",
+  // Validation middleware
+  validateTodosQuery,
+  validateOverdue,
+  validateDueDates,
+  validateOrder,
+  validateSort,
+  validateSize,
+  validatePage,
+  validate,
+  // Route handler
+  getTodos,
+);
 
-router.post("/reminders/claim", validateTodoRemindersQuery, claimTodoReminders);
+router.post(
+  "/reminders/claim",
+  // Validation middleware
+  validateTodoRemindersQuery,
+  validateSize,
+  validate,
+  // Route handler
+  claimTodoReminders,
+);
 router.post("/reminders/ack", validateReminderAck, validate, ackTodoReminders);
 
 router.get("/:id", getTodoById);

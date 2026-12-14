@@ -395,6 +395,100 @@ describe("todos are paginated", () => {
   });
 });
 
+describe("todos list query is validated", () => {
+  let userRequest;
+
+  // Handled by the hand-written validator, which responds with { message }
+  const expectRejected = async (query, messagePattern) => {
+    const res = await userRequest.get(`/todos?${query}`).expect(400);
+    assert.match(res.body.message, messagePattern);
+  };
+
+  // Handled by express-validator, which responds with { errors: [{ path, msg }] }
+  const expectInvalidParam = async (query, param) => {
+    const res = await userRequest.get(`/todos?${query}`).expect(400);
+    assert.ok(
+      res.body.errors.some((e) => e.path === param),
+      `expected an error for "${param}", got ${JSON.stringify(res.body.errors)}`,
+    );
+  };
+
+  before(async () => {
+    userRequest = await asUser(await createUser("UserA_todos_test_query"));
+  });
+
+  test("rejects unknown params", async () => {
+    await expectRejected("foo=1", /Invalid input/);
+    await expectRejected("sort=title&foo=1", /Invalid input/);
+  });
+
+  test("rejects repeated params", async () => {
+    for (const query of [
+      "sort=title&sort=title",
+      "order=asc&order=desc",
+      "size=1&size=2",
+      "page=1&page=2",
+      "search=a&search=b",
+      "overdue=true&overdue=true",
+      "due_before=2030-01-01T00:00:00Z&due_before=2030-01-02T00:00:00Z",
+    ]) {
+      await expectRejected(query, /Invalid input/);
+    }
+  });
+
+  test("validates size", async () => {
+    for (const size of [
+      "0",
+      "-1",
+      "101",
+      "1.5",
+      "abc",
+      "1e1",
+      "0x10",
+      "+5",
+      "",
+    ]) {
+      await expectInvalidParam(`size=${size}`, "size");
+    }
+
+    for (const size of ["1", "100"]) {
+      await userRequest.get(`/todos?size=${size}`).expect(200);
+    }
+  });
+
+  test("validates sort", async () => {
+    await expectInvalidParam("sort=id", "sort");
+    await expectInvalidParam("sort=constructor", "sort");
+  });
+
+  test("validates order", async () => {
+    await expectInvalidParam("order=up", "order");
+    await expectInvalidParam("order=ASC", "order");
+  });
+
+  test("validates overdue", async () => {
+    await expectInvalidParam("overdue=yes", "overdue");
+    await expectInvalidParam("overdue=1", "overdue");
+
+    for (const overdue of ["true", "false", "TRUE", "False"]) {
+      await userRequest.get(`/todos?overdue=${overdue}`).expect(200);
+    }
+  });
+
+  test("validates due_before and due_after", async () => {
+    for (const key of ["due_before", "due_after"]) {
+      await expectInvalidParam(`${key}=not-a-date`, key);
+      await userRequest
+        .get(`/todos?${key}=${encodeURIComponent("2030-01-01T00:00:00Z")}`)
+        .expect(200);
+    }
+  });
+
+  test("reports unknown params before invalid values", async () => {
+    await expectRejected("size=0&foo=1", /Invalid input/);
+  });
+});
+
 describe("todos are soft deleted", () => {
   let userA;
   let todoId;
@@ -868,6 +962,13 @@ describe("todos have due date and reminder", () => {
       test("rejects unknown query params", async () => {
         const userRequest = await asUser(userA);
         await userRequest.post("/todos/reminders/claim?foo=1").expect(400);
+      });
+
+      test("rejects repeated size", async () => {
+        const userRequest = await asUser(userA);
+        await userRequest
+          .post("/todos/reminders/claim?size=1&size=2")
+          .expect(400);
       });
 
       test("validates size", async () => {
